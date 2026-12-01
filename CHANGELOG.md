@@ -7,6 +7,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-01
+
 ### Added
 
 - In the v1 client, `Deals.SummaryReport` and `ArchivedSummaryReport` expose
