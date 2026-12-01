@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -74,149 +73,6 @@ func decodeRelatedID[T ~int64](data json.RawMessage) (*T, error) {
 	return id, nil
 }
 
-func isEmptyJSONArray(trimmed []byte) bool {
-	return len(trimmed) >= 2 && trimmed[0] == '[' && trimmed[len(trimmed)-1] == ']' &&
-		len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
-}
-
-type phpMap[V any] map[string]V
-
-func (m *phpMap[V]) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		*m = nil
-		return nil
-	}
-	if trimmed[0] == '[' {
-		if isEmptyJSONArray(trimmed) {
-			*m = nil
-			return nil
-		}
-		return fmt.Errorf("expected object or empty array")
-	}
-	var decoded map[string]V
-	if err := json.Unmarshal(trimmed, &decoded); err != nil {
-		return err
-	}
-	if len(decoded) == 0 {
-		*m = nil
-		return nil
-	}
-	*m = decoded
-	return nil
-}
-
-func stripPHPEmptyArrays(m phpMap[json.RawMessage]) map[string]json.RawMessage {
-	for k, v := range m {
-		if isEmptyJSONArray(bytes.TrimSpace(v)) {
-			delete(m, k)
-		}
-	}
-	if len(m) == 0 {
-		return nil
-	}
-	return map[string]json.RawMessage(m)
-}
-
-type DealsSummaryValues struct {
-	Count                   int      `json:"count"`
-	Value                   float64  `json:"value"`
-	ValueConverted          *float64 `json:"value_converted,omitempty"`
-	ValueConvertedFormatted string   `json:"value_converted_formatted,omitempty"`
-	ValueFormatted          string   `json:"value_formatted,omitempty"`
-}
-
-type DealsSummaryWeightedValues struct {
-	Count          int     `json:"count"`
-	Value          float64 `json:"value"`
-	ValueFormatted string  `json:"value_formatted,omitempty"`
-}
-
-type DealsSummary struct {
-	TotalCount                                   int                                   `json:"total_count"`
-	TotalCurrencyConvertedValue                  float64                               `json:"total_currency_converted_value"`
-	TotalCurrencyConvertedValueFormatted         string                                `json:"total_currency_converted_value_formatted,omitempty"`
-	TotalWeightedCurrencyConvertedValue          float64                               `json:"total_weighted_currency_converted_value"`
-	TotalWeightedCurrencyConvertedValueFormatted string                                `json:"total_weighted_currency_converted_value_formatted,omitempty"`
-	ValuesTotal                                  map[string]DealsSummaryValues         `json:"values_total,omitempty"`
-	WeightedValuesTotal                          map[string]DealsSummaryWeightedValues `json:"weighted_values_total,omitempty"`
-}
-
-func (s *DealsSummary) UnmarshalJSON(data []byte) error {
-	type summaryAlias DealsSummary
-	var wire struct {
-		summaryAlias
-		ValuesTotal         phpMap[DealsSummaryValues]         `json:"values_total"`
-		WeightedValuesTotal phpMap[DealsSummaryWeightedValues] `json:"weighted_values_total"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	wire.summaryAlias.ValuesTotal = map[string]DealsSummaryValues(wire.ValuesTotal)
-	wire.summaryAlias.WeightedValuesTotal = map[string]DealsSummaryWeightedValues(wire.WeightedValuesTotal)
-	*s = DealsSummary(wire.summaryAlias)
-	return nil
-}
-
-type DealsTimelinePeriod struct {
-	PeriodStart     string                     `json:"period_start"`
-	PeriodEnd       string                     `json:"period_end"`
-	Totals          map[string]json.RawMessage `json:"totals,omitempty"`
-	TotalsConverted map[string]json.RawMessage `json:"totals_converted,omitempty"`
-	Deals           []json.RawMessage          `json:"deals,omitzero"`
-}
-
-func (p *DealsTimelinePeriod) UnmarshalJSON(data []byte) error {
-	type periodAlias DealsTimelinePeriod
-	var wire struct {
-		periodAlias
-		Totals          phpMap[json.RawMessage] `json:"totals"`
-		TotalsConverted phpMap[json.RawMessage] `json:"totals_converted"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	wire.periodAlias.Totals = stripPHPEmptyArrays(wire.Totals)
-	wire.periodAlias.TotalsConverted = stripPHPEmptyArrays(wire.TotalsConverted)
-	*p = DealsTimelinePeriod(wire.periodAlias)
-	return nil
-}
-
-type DealsTimeline []DealsTimelinePeriod
-
-func (t *DealsTimeline) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		*t = nil
-		return nil
-	}
-	switch trimmed[0] {
-	case '[':
-		var rawPeriods []*DealsTimelinePeriod
-		if err := json.Unmarshal(trimmed, &rawPeriods); err != nil {
-			return err
-		}
-		periods := make(DealsTimeline, 0, len(rawPeriods))
-		for _, p := range rawPeriods {
-			if p == nil {
-				return fmt.Errorf("decode deals timeline: null period entry")
-			}
-			periods = append(periods, *p)
-		}
-		*t = periods
-		return nil
-	case '{':
-		var single DealsTimelinePeriod
-		if err := json.Unmarshal(trimmed, &single); err != nil {
-			return err
-		}
-		*t = DealsTimeline{single}
-		return nil
-	default:
-		return fmt.Errorf("decode deals timeline: unexpected data type")
-	}
-}
-
 type DealsService struct {
 	client *Client
 }
@@ -270,57 +126,37 @@ func newDealsOptions(opts []DealsOption) dealsOptions {
 }
 
 func (s *DealsService) Summary(ctx context.Context, opts ...DealsOption) (*DealsSummary, error) {
-	cfg := newDealsOptions(opts)
-
-	var payload struct {
-		Data *DealsSummary `json:"data"`
-	}
-	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/summary", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
-		return nil, err
-	}
-	if payload.Data == nil {
-		return nil, fmt.Errorf("missing deals summary data in response")
-	}
-	return payload.Data, nil
+	data, err := getDealsSummary[summaryData](s, ctx, opts)
+	return (*DealsSummary)(data), err
 }
 
 func (s *DealsService) ArchivedSummary(ctx context.Context, opts ...DealsOption) (*DealsSummary, error) {
-	cfg := newDealsOptions(opts)
-
-	var payload struct {
-		Data *DealsSummary `json:"data"`
-	}
-	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/summary/archived", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
-		return nil, err
-	}
-	if payload.Data == nil {
-		return nil, fmt.Errorf("missing archived deals summary data in response")
-	}
-	return payload.Data, nil
+	data, err := getArchivedDealsSummary[summaryData](s, ctx, opts)
+	return (*DealsSummary)(data), err
 }
 
 func (s *DealsService) Timeline(ctx context.Context, opts ...DealsOption) (DealsTimeline, error) {
 	cfg := newDealsOptions(opts)
 
 	var payload struct {
-		Data DealsTimeline `json:"data"`
+		Data timelineData `json:"data"`
 	}
 	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/timeline", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
 		return nil, err
 	}
-	return payload.Data, nil
+	return DealsTimeline(payload.Data), nil
 }
 
 func (s *DealsService) ArchivedTimeline(ctx context.Context, opts ...DealsOption) (DealsTimeline, error) {
 	cfg := newDealsOptions(opts)
 
 	var payload struct {
-		Data DealsTimeline `json:"data"`
+		Data timelineData `json:"data"`
 	}
 	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/timeline/archived", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
 		return nil, err
 	}
-	return payload.Data, nil
+	return DealsTimeline(payload.Data), nil
 }
 
 func (s *DealsService) Changelog(ctx context.Context, id DealID, opts ...DealsOption) ([]map[string]any, *CollectionPagination, error) {

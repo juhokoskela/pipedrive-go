@@ -23,13 +23,22 @@ func TestDealsService_Summary(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":{"total_count":3,"total_currency_converted_value":123.5,"total_weighted_currency_converted_value":60,"values_total":{"EUR":{"value":100.5,"count":2,"value_converted":100.5},"USD":{"value":0,"count":1,"value_converted":0},"GBP":{"value":23,"count":1}},"weighted_values_total":{"EUR":{"value":60,"count":2}}}}`))
 		})
 
-		summary, err := client.Deals.Summary(context.Background(), WithDealsQuery(url.Values{"status": {"open"}}))
+		summary, err := client.Deals.SummaryReport(context.Background(), WithDealsQuery(url.Values{"status": {"open"}}))
 		if err != nil {
 			t.Fatalf("Summary error: %v", err)
 		}
-		eur, usd, gbp := summary.ValuesTotal["EUR"], summary.ValuesTotal["USD"], summary.ValuesTotal["GBP"]
-		if summary.TotalCount != 3 || summary.TotalCurrencyConvertedValue != 123.5 || eur.Count != 2 || eur.ValueConverted == nil || *eur.ValueConverted != 100.5 || usd.ValueConverted == nil || *usd.ValueConverted != 0 || gbp.ValueConverted != nil || summary.WeightedValuesTotal["EUR"].Value != 60 {
-			t.Fatalf("unexpected summary: %#v", summary)
+		if summary.TotalCount == nil || *summary.TotalCount != 3 || summary.TotalCurrencyConvertedValue == nil || *summary.TotalCurrencyConvertedValue != 123.5 {
+			t.Fatalf("unexpected overall totals: %+v", summary)
+		}
+		eur, usd, gbp := summary.ValuesTotal.ByCurrency["EUR"], summary.ValuesTotal.ByCurrency["USD"], summary.ValuesTotal.ByCurrency["GBP"]
+		if eur.Count == nil || *eur.Count != 2 || eur.ValueConverted == nil || *eur.ValueConverted != 100.5 {
+			t.Fatalf("EUR totals = %+v", eur)
+		}
+		if usd.ValueConverted == nil || *usd.ValueConverted != 0 || gbp.ValueConverted != nil {
+			t.Fatalf("converted amounts: USD %v, GBP %v", usd.ValueConverted, gbp.ValueConverted)
+		}
+		if weighted := summary.WeightedValuesTotal.ByCurrency["EUR"].Value; weighted == nil || *weighted != 60 {
+			t.Fatalf("weighted EUR = %v", weighted)
 		}
 	})
 
@@ -40,8 +49,8 @@ func TestDealsService_Summary(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"success":true,"data":{"total_count":0,"total_currency_converted_value":0,"total_weighted_currency_converted_value":0,"values_total":[ ],"weighted_values_total":[]}}`))
 		})
-		summary, err := client.Deals.Summary(context.Background())
-		if err != nil || summary.ValuesTotal != nil || summary.WeightedValuesTotal != nil {
+		summary, err := client.Deals.SummaryReport(context.Background())
+		if err != nil || summary.ValuesTotal.ByCurrency != nil || summary.WeightedValuesTotal.ByCurrency != nil {
 			t.Fatalf("err=%v summary=%#v", err, summary)
 		}
 		if encoded, err := json.Marshal(summary); err != nil || !strings.Contains(string(encoded), `"total_count":0`) || !strings.Contains(string(encoded), `"total_currency_converted_value":0`) {
@@ -89,7 +98,7 @@ func TestDealsService_Timeline(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":[{"period_start":"2026-11-01 00:00:00","period_end":"2026-11-30 23:59:59","totals":{"count":1,"open_values":[ ],"won_values":{"EUR":5000}},"totals_converted":{"won_values":9007199254740993},"deals":[{"id":101,"won_time":"2026-11-10","cf":9007199254740993}]},{"period_start":"2026-12-01 00:00:00","period_end":"2026-12-31 23:59:59","totals":[],"totals_converted":[],"deals":[]}]}`))
 		})
 
-		timeline, err := client.Deals.Timeline(context.Background())
+		timeline, err := client.Deals.TimelinePeriods(context.Background())
 		if err != nil || len(timeline) != 2 {
 			t.Fatalf("err=%v timeline=%#v", err, timeline)
 		}
@@ -115,6 +124,9 @@ func TestDealsService_Timeline(t *testing.T) {
 		}{
 			{`{"success":true,"data":{"period_start":"2026-11-01","period_end":"2026-11-30","totals":{"count":1}}}`, 1, false},
 			{`{"success":true,"data":null}`, 0, false},
+			{`{"success":true,"data":{"periods":[]}}`, 0, false},
+			{`{"success":true,"data":{"unexpected":"shape"}}`, 0, true},
+			{`{"success":true,"data":[{"totals":[]}]}`, 1, false},
 			{`{"success":true,"data":"bad"}`, 0, true},
 			{`{"success":true,"data":[null]}`, 0, true},
 			{`{"success":true,"data":[{"period_start":"2026-11-01","period_end":"2026-11-30","totals":[1]}]}`, 0, true},
@@ -123,7 +135,7 @@ func TestDealsService_Timeline(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.body))
 			})
-			timeline, err := client.Deals.Timeline(context.Background())
+			timeline, err := client.Deals.TimelinePeriods(context.Background())
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("body=%s: expected error", tc.body)
@@ -153,7 +165,7 @@ func TestDealsService_ArchivedTimeline(t *testing.T) {
 		_, _ = w.Write([]byte(`{"success":true,"data":[{"period_start":"2026-11-01","period_end":"2026-11-30","deals":[]}]}`))
 	})
 
-	timeline, err := client.Deals.ArchivedTimeline(context.Background())
+	timeline, err := client.Deals.ArchivedTimelinePeriods(context.Background())
 	if err != nil || len(timeline) != 1 || timeline[0].PeriodStart != "2026-11-01" {
 		t.Fatalf("err=%v timeline=%#v", err, timeline)
 	}
@@ -461,5 +473,29 @@ func TestDealsService_Duplicate(t *testing.T) {
 	}
 	if deal.ID != 99 {
 		t.Fatalf("unexpected deal: %#v", deal)
+	}
+}
+
+func TestDealsService_ArchivedSummaryReport(t *testing.T) {
+	for _, tc := range []struct{ name, totals string }{
+		{"flat", `{"value":0}`},
+		{"currency", `{"EUR":{"value":0}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/deals/summary/archived" {
+					t.Errorf("path = %s", r.URL.Path)
+				}
+				_, _ = w.Write([]byte(`{"data":{"values_total":` + tc.totals + `}}`))
+			})
+			got, err := client.Deals.ArchivedSummaryReport(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := json.Marshal(got)
+			if err != nil || string(b) != `{"values_total":`+tc.totals+`}` {
+				t.Fatalf("got %s, %v", b, err)
+			}
+		})
 	}
 }
