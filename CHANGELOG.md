@@ -7,6 +7,18 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- In the v1 client, `Deals.SummaryReport` and `ArchivedSummaryReport` expose
+  both flat totals and currency breakdowns. Optional amounts distinguish a
+  reported zero from a missing value.
+- `Deals.TimelinePeriods` and `ArchivedTimelinePeriods` return typed periods
+  with raw deal and total values. The existing map-based methods also accept
+  period arrays and expose them under the `periods` key.
+- `Filters.ListDetails`, `GetDetails`, `CreateDetails`, and `UpdateDetails`
+  return filter responses that retain explicit false flags when marshaled.
+  Null or absent flags are omitted.
+
 ### Changed
 
 - Bump the preferred Go toolchain, CI, and OpenAPI drift checks to Go 1.27.4.
