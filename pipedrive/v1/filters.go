@@ -40,6 +40,21 @@ type Filter struct {
 	Conditions   FilterConditions `json:"conditions,omitempty"`
 }
 
+// FilterDetails uses nil for absent or null flags and preserves explicit false values.
+type FilterDetails struct {
+	ID           FilterID         `json:"id,omitempty"`
+	Name         string           `json:"name,omitempty"`
+	Type         FilterType       `json:"type,omitempty"`
+	UserID       *UserID          `json:"user_id,omitempty"`
+	VisibleTo    int              `json:"visible_to,omitempty"`
+	Active       *bool            `json:"active_flag,omitempty"`
+	AddTime      *DateTime        `json:"add_time,omitempty"`
+	UpdateTime   *DateTime        `json:"update_time,omitempty"`
+	CustomViewID int              `json:"custom_view_id,omitempty"`
+	Temporary    *bool            `json:"temporary_flag,omitempty"`
+	Conditions   FilterConditions `json:"conditions,omitempty"`
+}
+
 type FilterDeleteResult struct {
 	ID FilterID `json:"id"`
 }
@@ -53,15 +68,42 @@ func (f *Filter) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	if wire.VisibleTo != "" {
-		value, err := strconv.Atoi(string(wire.VisibleTo))
-		if err != nil {
-			return fmt.Errorf("decode filter visibility: %w", err)
-		}
-		wire.filterAlias.VisibleTo = value
+	value, err := filterVisibility(wire.VisibleTo)
+	if err != nil {
+		return err
 	}
+	wire.filterAlias.VisibleTo = value
 	*f = Filter(wire.filterAlias)
 	return nil
+}
+
+func (f *FilterDetails) UnmarshalJSON(data []byte) error {
+	type filterAlias FilterDetails
+	var wire struct {
+		filterAlias
+		VisibleTo json.Number `json:"visible_to"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	value, err := filterVisibility(wire.VisibleTo)
+	if err != nil {
+		return err
+	}
+	wire.filterAlias.VisibleTo = value
+	*f = FilterDetails(wire.filterAlias)
+	return nil
+}
+
+func filterVisibility(n json.Number) (int, error) {
+	if n == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(string(n))
+	if err != nil {
+		return 0, fmt.Errorf("decode filter visibility: %w", err)
+	}
+	return value, nil
 }
 
 type FiltersDeleteResult struct {
@@ -369,6 +411,15 @@ func newListFilterHelpersOptions(opts []ListFilterHelpersOption) listFilterHelpe
 }
 
 func (s *FiltersService) List(ctx context.Context, opts ...ListFiltersOption) ([]Filter, error) {
+	return listFilters[Filter](s, ctx, opts)
+}
+
+// ListDetails includes boolean flag presence in the returned filter data.
+func (s *FiltersService) ListDetails(ctx context.Context, opts ...ListFiltersOption) ([]FilterDetails, error) {
+	return listFilters[FilterDetails](s, ctx, opts)
+}
+
+func listFilters[T Filter | FilterDetails](s *FiltersService, ctx context.Context, opts []ListFiltersOption) ([]T, error) {
 	cfg := newListFiltersOptions(opts)
 	ctx, editors := pipedrive.ApplyRequestOptions(ctx, cfg.requestOptions...)
 
@@ -386,7 +437,7 @@ func (s *FiltersService) List(ctx context.Context, opts ...ListFiltersOption) ([
 	}
 
 	var payload struct {
-		Data []Filter `json:"data"`
+		Data []T `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &payload); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
@@ -395,6 +446,15 @@ func (s *FiltersService) List(ctx context.Context, opts ...ListFiltersOption) ([
 }
 
 func (s *FiltersService) Get(ctx context.Context, id FilterID, opts ...GetFilterOption) (*Filter, error) {
+	return getFilter[Filter](s, ctx, id, opts)
+}
+
+// GetDetails includes boolean flag presence in the returned filter data.
+func (s *FiltersService) GetDetails(ctx context.Context, id FilterID, opts ...GetFilterOption) (*FilterDetails, error) {
+	return getFilter[FilterDetails](s, ctx, id, opts)
+}
+
+func getFilter[T Filter | FilterDetails](s *FiltersService, ctx context.Context, id FilterID, opts []GetFilterOption) (*T, error) {
 	if err := validateID(id, "filter id"); err != nil {
 		return nil, err
 	}
@@ -415,7 +475,7 @@ func (s *FiltersService) Get(ctx context.Context, id FilterID, opts ...GetFilter
 	}
 
 	var payload struct {
-		Data *Filter `json:"data"`
+		Data *T `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &payload); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
@@ -427,6 +487,15 @@ func (s *FiltersService) Get(ctx context.Context, id FilterID, opts ...GetFilter
 }
 
 func (s *FiltersService) Create(ctx context.Context, opts ...CreateFilterOption) (*Filter, error) {
+	return createFilter[Filter](s, ctx, opts)
+}
+
+// CreateDetails includes boolean flag presence in the returned filter data.
+func (s *FiltersService) CreateDetails(ctx context.Context, opts ...CreateFilterOption) (*FilterDetails, error) {
+	return createFilter[FilterDetails](s, ctx, opts)
+}
+
+func createFilter[T Filter | FilterDetails](s *FiltersService, ctx context.Context, opts []CreateFilterOption) (*T, error) {
 	cfg := newCreateFilterOptions(opts)
 	ctx, editors := pipedrive.ApplyRequestOptions(ctx, cfg.requestOptions...)
 
@@ -459,7 +528,7 @@ func (s *FiltersService) Create(ctx context.Context, opts ...CreateFilterOption)
 	}
 
 	var payload struct {
-		Data *Filter `json:"data"`
+		Data *T `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &payload); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
@@ -471,6 +540,15 @@ func (s *FiltersService) Create(ctx context.Context, opts ...CreateFilterOption)
 }
 
 func (s *FiltersService) Update(ctx context.Context, id FilterID, opts ...UpdateFilterOption) (*Filter, error) {
+	return updateFilter[Filter](s, ctx, id, opts)
+}
+
+// UpdateDetails includes boolean flag presence in the returned filter data.
+func (s *FiltersService) UpdateDetails(ctx context.Context, id FilterID, opts ...UpdateFilterOption) (*FilterDetails, error) {
+	return updateFilter[FilterDetails](s, ctx, id, opts)
+}
+
+func updateFilter[T Filter | FilterDetails](s *FiltersService, ctx context.Context, id FilterID, opts []UpdateFilterOption) (*T, error) {
 	if err := validateID(id, "filter id"); err != nil {
 		return nil, err
 	}
@@ -500,7 +578,7 @@ func (s *FiltersService) Update(ctx context.Context, id FilterID, opts ...Update
 	}
 
 	var payload struct {
-		Data *Filter `json:"data"`
+		Data *T `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &payload); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)

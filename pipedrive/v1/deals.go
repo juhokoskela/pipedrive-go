@@ -25,14 +25,6 @@ type Deal struct {
 	UpdateTime *DateTime       `json:"update_time,omitempty"`
 }
 
-type DealsSummaryValues struct {
-	Count                   int     `json:"count,omitempty"`
-	Value                   float64 `json:"value,omitempty"`
-	ValueConverted          float64 `json:"value_converted,omitempty"`
-	ValueConvertedFormatted string  `json:"value_converted_formatted,omitempty"`
-	ValueFormatted          string  `json:"value_formatted,omitempty"`
-}
-
 func (d *Deal) UnmarshalJSON(data []byte) error {
 	type dealAlias Deal
 	var wire struct {
@@ -80,24 +72,6 @@ func decodeRelatedID[T ~int64](data json.RawMessage) (*T, error) {
 	}
 	return id, nil
 }
-
-type DealsSummaryWeightedValues struct {
-	Count          int     `json:"count,omitempty"`
-	Value          float64 `json:"value,omitempty"`
-	ValueFormatted string  `json:"value_formatted,omitempty"`
-}
-
-type DealsSummary struct {
-	TotalCount                                   int                         `json:"total_count,omitempty"`
-	TotalCurrencyConvertedValue                  float64                     `json:"total_currency_converted_value,omitempty"`
-	TotalCurrencyConvertedValueFormatted         string                      `json:"total_currency_converted_value_formatted,omitempty"`
-	TotalWeightedCurrencyConvertedValue          float64                     `json:"total_weighted_currency_converted_value,omitempty"`
-	TotalWeightedCurrencyConvertedValueFormatted string                      `json:"total_weighted_currency_converted_value_formatted,omitempty"`
-	ValuesTotal                                  *DealsSummaryValues         `json:"values_total,omitempty"`
-	WeightedValuesTotal                          *DealsSummaryWeightedValues `json:"weighted_values_total,omitempty"`
-}
-
-type DealsTimeline map[string]any
 
 type DealsService struct {
 	client *Client
@@ -152,57 +126,37 @@ func newDealsOptions(opts []DealsOption) dealsOptions {
 }
 
 func (s *DealsService) Summary(ctx context.Context, opts ...DealsOption) (*DealsSummary, error) {
-	cfg := newDealsOptions(opts)
-
-	var payload struct {
-		Data *DealsSummary `json:"data"`
-	}
-	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/summary", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
-		return nil, err
-	}
-	if payload.Data == nil {
-		return nil, fmt.Errorf("missing deals summary data in response")
-	}
-	return payload.Data, nil
+	data, err := getDealsSummary[summaryData](s, ctx, opts)
+	return (*DealsSummary)(data), err
 }
 
 func (s *DealsService) ArchivedSummary(ctx context.Context, opts ...DealsOption) (*DealsSummary, error) {
-	cfg := newDealsOptions(opts)
-
-	var payload struct {
-		Data *DealsSummary `json:"data"`
-	}
-	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/summary/archived", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
-		return nil, err
-	}
-	if payload.Data == nil {
-		return nil, fmt.Errorf("missing archived deals summary data in response")
-	}
-	return payload.Data, nil
+	data, err := getArchivedDealsSummary[summaryData](s, ctx, opts)
+	return (*DealsSummary)(data), err
 }
 
 func (s *DealsService) Timeline(ctx context.Context, opts ...DealsOption) (DealsTimeline, error) {
 	cfg := newDealsOptions(opts)
 
 	var payload struct {
-		Data DealsTimeline `json:"data"`
+		Data timelineData `json:"data"`
 	}
 	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/timeline", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
 		return nil, err
 	}
-	return payload.Data, nil
+	return DealsTimeline(payload.Data), nil
 }
 
 func (s *DealsService) ArchivedTimeline(ctx context.Context, opts ...DealsOption) (DealsTimeline, error) {
 	cfg := newDealsOptions(opts)
 
 	var payload struct {
-		Data DealsTimeline `json:"data"`
+		Data timelineData `json:"data"`
 	}
 	if err := s.client.Raw.Do(ctx, http.MethodGet, "/deals/timeline/archived", cfg.query, nil, &payload, cfg.requestOptions...); err != nil {
 		return nil, err
 	}
-	return payload.Data, nil
+	return DealsTimeline(payload.Data), nil
 }
 
 func (s *DealsService) Changelog(ctx context.Context, id DealID, opts ...DealsOption) ([]map[string]any, *CollectionPagination, error) {
