@@ -411,11 +411,67 @@ func TestFiltersService_ListStringVisibility(t *testing.T) {
 	}
 }
 
-func TestFilterMarshalPreservesBooleanFlags(t *testing.T) {
+func TestFilterDetailsMarshalPreservesBooleanFlags(t *testing.T) {
 	t.Parallel()
 
-	encoded, err := json.Marshal(Filter{ID: 42, Name: "Inactive", Active: false, Temporary: false})
+	flag := false
+	encoded, err := json.Marshal(FilterDetails{ID: 42, Name: "Inactive", Active: &flag, Temporary: &flag})
 	if err != nil || !bytes.Contains(encoded, []byte(`"active_flag":false`)) || !bytes.Contains(encoded, []byte(`"temporary_flag":false`)) {
 		t.Fatalf("expected explicit false flags: err=%v json=%s", err, encoded)
+	}
+}
+
+func TestFilterDetailsDecodedFlagPresence(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`{"active_flag":false,"temporary_flag":false}`, `{"active_flag":false,"temporary_flag":false}`},
+		{`{"active_flag":true,"temporary_flag":null}`, `{"active_flag":true}`},
+		{`{}`, `{}`},
+	} {
+		var f FilterDetails
+		if err := json.Unmarshal([]byte(tc.input), &f); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(f)
+		if err != nil || string(b) != tc.want {
+			t.Fatalf("%s => %s, %v; want %s", tc.input, b, err, tc.want)
+		}
+	}
+}
+
+func TestFiltersService_Details(t *testing.T) {
+	const filter = `{"visible_to":"7","active_flag":false,"temporary_flag":null}`
+	for _, method := range []string{"list", "get", "create", "update"} {
+		t.Run(method, func(t *testing.T) {
+			data := filter
+			if method == "list" {
+				data = "[" + data + "]"
+			}
+			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"success":true,"data":` + data + `}`))
+			})
+			var got *FilterDetails
+			var err error
+			switch method {
+			case "list":
+				rows, e := client.Filters.ListDetails(t.Context())
+				if e != nil || len(rows) != 1 {
+					t.Fatalf("ListDetails = %v, %v", rows, e)
+				}
+				got = &rows[0]
+			case "get":
+				got, err = client.Filters.GetDetails(t.Context(), 42)
+			case "create":
+				got, err = client.Filters.CreateDetails(t.Context(), WithFilterName("name"), WithFilterType(FilterTypeDeals), WithFilterConditions(FilterConditions{}))
+			case "update":
+				got, err = client.Filters.UpdateDetails(t.Context(), 42, WithFilterName("name"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := json.Marshal(got)
+			if err != nil || string(b) != `{"visible_to":7,"active_flag":false}` {
+				t.Fatalf("%s: got %s, %v", method, b, err)
+			}
+		})
 	}
 }
