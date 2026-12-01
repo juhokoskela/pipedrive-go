@@ -14,6 +14,12 @@ import (
 )
 
 var (
+	// These are valid external positional literals from the v2.0.0 release.
+	_ = v1.DealsSummaryValues{1, 2, 3, "", ""}
+	_ = v1.DealsSummaryWeightedValues{1, 2, ""}
+	_ = v1.DealsSummary{1, 2, "", 3, "", nil, nil}
+	_ = v1.Filter{1, "", "", nil, 0, false, nil, nil, 0, false, nil}
+
 	_ *v1.DealsSummaryValues         = v1.DealsSummary{}.ValuesTotal
 	_ *v1.DealsSummaryWeightedValues = v1.DealsSummary{}.WeightedValuesTotal
 	_ float64                        = v1.DealsSummaryValues{}.ValueConverted
@@ -55,11 +61,13 @@ func TestReportingResponseCompatibility(t *testing.T) {
 		if string(b) != `[{"period_start":"2026-01","totals":{"value":9007199254740993}}]` {
 			t.Fatalf("periods = %s", b)
 		}
-		body = `{"success":true,"data":"bad"}`
-		_, err = get(t.Context())
-		var typeErr *json.UnmarshalTypeError
-		if !errors.As(err, &typeErr) {
-			t.Fatalf("error = %v", err)
+		for _, malformed := range []string{`"bad"`, `[1]`, `[null]`} {
+			body = `{"success":true,"data":` + malformed + `}`
+			_, err = get(t.Context())
+			var typeErr *json.UnmarshalTypeError
+			if !errors.As(err, &typeErr) {
+				t.Fatalf("%s: error = %v", malformed, err)
+			}
 		}
 	}
 	for _, get := range []func(context.Context, ...v1.DealsOption) (*v1.DealsSummary, error){c.Deals.Summary, c.Deals.ArchivedSummary} {
@@ -133,5 +141,23 @@ func TestReleasedSummaryReuse(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"total_count":1}`), &s); err != nil || s.TotalCount != 1 || s.TotalCurrencyConvertedValue != 42 {
 		t.Fatalf("partial: %+v, %v", s, err)
+	}
+}
+
+func TestEmptyPeriodTotalsRoundTrip(t *testing.T) {
+	var p v1.DealsTimelinePeriod
+	if err := json.Unmarshal([]byte(`{"totals":[]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copy v1.DealsTimelinePeriod
+	if err := json.Unmarshal(b, &copy); err != nil {
+		t.Fatalf("round trip via %s: %v", b, err)
+	}
+	if string(b) != `{"totals":{}}` || !reflect.DeepEqual(p, copy) {
+		t.Fatalf("empty totals: %s, %+v", b, copy)
 	}
 }

@@ -106,7 +106,7 @@ func TestDealsService_Timeline(t *testing.T) {
 		if p0.PeriodStart != "2026-11-01 00:00:00" || string(p0.Totals["count"]) != "1" || p0.Totals["open_values"] != nil || string(p0.TotalsConverted["won_values"]) != "9007199254740993" || len(p0.Deals) != 1 || !strings.Contains(string(p0.Deals[0]), "9007199254740993") {
 			t.Fatalf("unexpected period 0: %#v", p0)
 		}
-		if p1.Totals != nil || p1.TotalsConverted != nil || p1.Deals == nil || len(p1.Deals) != 0 {
+		if p1.Totals == nil || len(p1.Totals) != 0 || p1.TotalsConverted == nil || len(p1.TotalsConverted) != 0 || p1.Deals == nil || len(p1.Deals) != 0 {
 			t.Fatalf("unexpected period 1: %#v", p1)
 		}
 		if encoded, err := json.Marshal(p1); err != nil || !strings.Contains(string(encoded), `"deals":[]`) {

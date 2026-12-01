@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 )
 
 func isEmptyJSONArray(trimmed []byte) bool {
@@ -38,8 +39,8 @@ type DealsTimelinePeriod struct {
 	PeriodStart     string                     `json:"period_start,omitempty"`
 	PeriodEnd       string                     `json:"period_end,omitempty"`
 	Count           *int                       `json:"count,omitempty"`
-	Totals          map[string]json.RawMessage `json:"totals,omitempty"`
-	TotalsConverted map[string]json.RawMessage `json:"totals_converted,omitempty"`
+	Totals          map[string]json.RawMessage `json:"totals,omitzero"`
+	TotalsConverted map[string]json.RawMessage `json:"totals_converted,omitzero"`
 	Deals           []json.RawMessage          `json:"deals,omitzero"`
 }
 
@@ -55,12 +56,8 @@ func (w periodWire) period() (DealsTimelinePeriod, error) {
 		return DealsTimelinePeriod{}, fmt.Errorf("decode deals timeline: unrecognized period object")
 	}
 	p := DealsTimelinePeriod(w.periodFields)
-	if len(w.Totals) > 0 {
-		p.Totals = w.Totals
-	}
-	if len(w.TotalsConverted) > 0 {
-		p.TotalsConverted = w.TotalsConverted
-	}
+	p.Totals = w.Totals
+	p.TotalsConverted = w.TotalsConverted
 	return p, nil
 }
 
@@ -88,21 +85,27 @@ type timelineData DealsTimeline
 
 func (t *timelineData) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
-		var periods []any
+		var objects []map[string]any
 		d := json.NewDecoder(bytes.NewReader(data))
 		d.UseNumber()
-		if err := d.Decode(&periods); err != nil {
+		if err := d.Decode(&objects); err != nil {
 			return err
 		}
-		for i, period := range periods {
-			if _, ok := period.(map[string]any); !ok {
-				return fmt.Errorf("decode deals timeline: expected period object at index %d", i)
+		periods := make([]any, len(objects))
+		for i, object := range objects {
+			if object == nil {
+				return nullPeriodError(i)
 			}
+			periods[i] = object
 		}
 		*t = timelineData{"periods": periods}
 		return nil
 	}
 	return json.Unmarshal(data, (*map[string]any)(t))
+}
+
+func nullPeriodError(index int) error {
+	return fmt.Errorf("period %d: %w", index, &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[DealsTimelinePeriod]()})
 }
 
 type timelinePeriods []DealsTimelinePeriod
@@ -141,7 +144,7 @@ func (t *timelinePeriods) decodeArray(data []byte) error {
 	periods := make(timelinePeriods, len(entries))
 	for i, p := range entries {
 		if p == nil {
-			return fmt.Errorf("decode deals timeline: null period at index %d", i)
+			return nullPeriodError(i)
 		}
 		period, err := p.period()
 		if err != nil {
