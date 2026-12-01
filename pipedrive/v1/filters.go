@@ -32,11 +32,11 @@ type Filter struct {
 	Type         FilterType       `json:"type,omitempty"`
 	UserID       *UserID          `json:"user_id,omitempty"`
 	VisibleTo    int              `json:"visible_to,omitempty"`
-	Active       bool             `json:"active_flag,omitempty"`
+	Active       bool             `json:"active_flag"`
 	AddTime      *DateTime        `json:"add_time,omitempty"`
 	UpdateTime   *DateTime        `json:"update_time,omitempty"`
 	CustomViewID int              `json:"custom_view_id,omitempty"`
-	Temporary    bool             `json:"temporary_flag,omitempty"`
+	Temporary    bool             `json:"temporary_flag"`
 	Conditions   FilterConditions `json:"conditions,omitempty"`
 }
 
