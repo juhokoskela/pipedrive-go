@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -414,17 +415,7 @@ func TestFilterMarshalPreservesBooleanFlags(t *testing.T) {
 	t.Parallel()
 
 	encoded, err := json.Marshal(Filter{ID: 42, Name: "Inactive", Active: false, Temporary: false})
-	if err != nil {
-		t.Fatalf("marshal filter: %v", err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatalf("unmarshal filter: %v", err)
-	}
-	if v, ok := decoded["active_flag"]; !ok || v != false {
-		t.Fatalf("expected explicit active_flag=false, got %s", encoded)
-	}
-	if v, ok := decoded["temporary_flag"]; !ok || v != false {
-		t.Fatalf("expected explicit temporary_flag=false, got %s", encoded)
+	if err != nil || !bytes.Contains(encoded, []byte(`"active_flag":false`)) || !bytes.Contains(encoded, []byte(`"temporary_flag":false`)) {
+		t.Fatalf("expected explicit false flags: err=%v json=%s", err, encoded)
 	}
 }

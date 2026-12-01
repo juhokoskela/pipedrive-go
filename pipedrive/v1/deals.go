@@ -2,13 +2,11 @@ package v1
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/juhokoskela/pipedrive-go/v2/pipedrive"
 )
@@ -40,15 +38,15 @@ func (d *Deal) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var err error
-	wire.dealAlias.OwnerID, _, err = decodeRelatedRef[UserID](wire.OwnerID)
+	wire.dealAlias.OwnerID, err = decodeRelatedID[UserID](wire.OwnerID)
 	if err != nil {
 		return fmt.Errorf("decode deal user_id: %w", err)
 	}
-	wire.dealAlias.PersonID, _, err = decodeRelatedRef[PersonID](wire.PersonID)
+	wire.dealAlias.PersonID, err = decodeRelatedID[PersonID](wire.PersonID)
 	if err != nil {
 		return fmt.Errorf("decode deal person_id: %w", err)
 	}
-	wire.dealAlias.OrgID, _, err = decodeRelatedRef[OrganizationID](wire.OrgID)
+	wire.dealAlias.OrgID, err = decodeRelatedID[OrganizationID](wire.OrgID)
 	if err != nil {
 		return fmt.Errorf("decode deal org_id: %w", err)
 	}
@@ -56,37 +54,24 @@ func (d *Deal) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeRelatedRef[T ~int64](data json.RawMessage) (*T, string, error) {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, "", nil
+func decodeRelatedID[T ~int64](data json.RawMessage) (*T, error) {
+	if len(data) == 0 {
+		return nil, nil
 	}
-	if trimmed[0] == '{' {
+	if data[0] == '{' {
 		var related struct {
-			Value *T     `json:"value"`
-			ID    *T     `json:"id"`
-			Name  string `json:"name"`
+			Value *T `json:"value"`
 		}
-		if err := json.Unmarshal(trimmed, &related); err != nil {
-			return nil, "", err
+		if err := json.Unmarshal(data, &related); err != nil {
+			return nil, err
 		}
-		id := related.Value
-		if id == nil || *id <= 0 {
-			id = related.ID
-		}
-		if id != nil && *id <= 0 {
-			id = nil
-		}
-		return id, strings.TrimSpace(related.Name), nil
+		return related.Value, nil
 	}
 	var id *T
-	if err := json.Unmarshal(trimmed, &id); err != nil {
-		return nil, "", err
+	if err := json.Unmarshal(data, &id); err != nil {
+		return nil, err
 	}
-	if id != nil && *id <= 0 {
-		id = nil
-	}
-	return id, "", nil
+	return id, nil
 }
 
 func isEmptyJSONArray(trimmed []byte) bool {
@@ -119,6 +104,18 @@ func (m *phpMap[V]) UnmarshalJSON(data []byte) error {
 	}
 	*m = decoded
 	return nil
+}
+
+func stripPHPEmptyArrays(m phpMap[json.RawMessage]) map[string]json.RawMessage {
+	for k, v := range m {
+		if isEmptyJSONArray(bytes.TrimSpace(v)) {
+			delete(m, k)
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return map[string]json.RawMessage(m)
 }
 
 type DealsSummaryValues struct {
@@ -161,130 +158,26 @@ func (s *DealsSummary) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type DealsTimelineTotals struct {
-	Count              int                        `json:"count"`
-	Values             map[string]json.RawMessage `json:"values,omitempty"`
-	WeightedValues     map[string]json.RawMessage `json:"weighted_values,omitempty"`
-	OpenCount          int                        `json:"open_count"`
-	OpenValues         map[string]json.RawMessage `json:"open_values,omitempty"`
-	WeightedOpenValues map[string]json.RawMessage `json:"weighted_open_values,omitempty"`
-	WonCount           int                        `json:"won_count"`
-	WonValues          map[string]json.RawMessage `json:"won_values,omitempty"`
-}
-
-func (t *DealsTimelineTotals) UnmarshalJSON(data []byte) error {
-	type totalsAlias DealsTimelineTotals
-	var wire struct {
-		totalsAlias
-		Values             phpMap[json.RawMessage] `json:"values"`
-		WeightedValues     phpMap[json.RawMessage] `json:"weighted_values"`
-		OpenValues         phpMap[json.RawMessage] `json:"open_values"`
-		WeightedOpenValues phpMap[json.RawMessage] `json:"weighted_open_values"`
-		WonValues          phpMap[json.RawMessage] `json:"won_values"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	wire.totalsAlias.Values = map[string]json.RawMessage(wire.Values)
-	wire.totalsAlias.WeightedValues = map[string]json.RawMessage(wire.WeightedValues)
-	wire.totalsAlias.OpenValues = map[string]json.RawMessage(wire.OpenValues)
-	wire.totalsAlias.WeightedOpenValues = map[string]json.RawMessage(wire.WeightedOpenValues)
-	wire.totalsAlias.WonValues = map[string]json.RawMessage(wire.WonValues)
-	*t = DealsTimelineTotals(wire.totalsAlias)
-	return nil
-}
-
-type DealsTimelineDeal struct {
-	ID                DealID          `json:"id"`
-	Title             string          `json:"title,omitempty"`
-	Value             *float64        `json:"value,omitempty"`
-	Currency          string          `json:"currency,omitempty"`
-	Status            string          `json:"status,omitempty"`
-	OwnerID           *UserID         `json:"user_id,omitempty"`
-	OwnerName         string          `json:"owner_name,omitempty"`
-	PersonID          *PersonID       `json:"person_id,omitempty"`
-	PersonName        string          `json:"person_name,omitempty"`
-	OrgID             *OrganizationID `json:"org_id,omitempty"`
-	OrgName           string          `json:"org_name,omitempty"`
-	PipelineID        *PipelineID     `json:"pipeline_id,omitempty"`
-	StageID           *StageID        `json:"stage_id,omitempty"`
-	Probability       *float64        `json:"probability,omitempty"`
-	AddTime           string          `json:"add_time,omitempty"`
-	UpdateTime        string          `json:"update_time,omitempty"`
-	StageChangeTime   string          `json:"stage_change_time,omitempty"`
-	WonTime           string          `json:"won_time,omitempty"`
-	FirstWonTime      string          `json:"first_won_time,omitempty"`
-	CloseTime         string          `json:"close_time,omitempty"`
-	ExpectedCloseDate string          `json:"expected_close_date,omitempty"`
-	Raw               json.RawMessage `json:"-"`
-}
-
-func (d *DealsTimelineDeal) UnmarshalJSON(data []byte) error {
-	type dealAlias DealsTimelineDeal
-	var wire struct {
-		dealAlias
-		OwnerID  json.RawMessage `json:"user_id"`
-		PersonID json.RawMessage `json:"person_id"`
-		OrgID    json.RawMessage `json:"org_id"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	var err error
-	var name string
-	wire.dealAlias.OwnerID, name, err = decodeRelatedRef[UserID](wire.OwnerID)
-	if err != nil {
-		return fmt.Errorf("decode timeline deal user_id: %w", err)
-	}
-	wire.OwnerName = cmp.Or(strings.TrimSpace(wire.OwnerName), name)
-	wire.dealAlias.PersonID, name, err = decodeRelatedRef[PersonID](wire.PersonID)
-	if err != nil {
-		return fmt.Errorf("decode timeline deal person_id: %w", err)
-	}
-	wire.PersonName = cmp.Or(strings.TrimSpace(wire.PersonName), name)
-	wire.dealAlias.OrgID, name, err = decodeRelatedRef[OrganizationID](wire.OrgID)
-	if err != nil {
-		return fmt.Errorf("decode timeline deal org_id: %w", err)
-	}
-	wire.OrgName = cmp.Or(strings.TrimSpace(wire.OrgName), name)
-	wire.Raw = bytes.Clone(bytes.TrimSpace(data))
-	*d = DealsTimelineDeal(wire.dealAlias)
-	return nil
-}
-
 type DealsTimelinePeriod struct {
 	PeriodStart     string                     `json:"period_start"`
 	PeriodEnd       string                     `json:"period_end"`
-	Totals          *DealsTimelineTotals       `json:"totals,omitempty"`
+	Totals          map[string]json.RawMessage `json:"totals,omitempty"`
 	TotalsConverted map[string]json.RawMessage `json:"totals_converted,omitempty"`
-	Deals           []DealsTimelineDeal        `json:"deals,omitzero"`
+	Deals           []json.RawMessage          `json:"deals,omitzero"`
 }
 
 func (p *DealsTimelinePeriod) UnmarshalJSON(data []byte) error {
 	type periodAlias DealsTimelinePeriod
 	var wire struct {
 		periodAlias
-		Totals          json.RawMessage         `json:"totals"`
+		Totals          phpMap[json.RawMessage] `json:"totals"`
 		TotalsConverted phpMap[json.RawMessage] `json:"totals_converted"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	trimmedTotals := bytes.TrimSpace(wire.Totals)
-	if len(trimmedTotals) > 0 && !bytes.Equal(trimmedTotals, []byte("null")) {
-		if trimmedTotals[0] == '[' {
-			if !isEmptyJSONArray(trimmedTotals) {
-				return fmt.Errorf("decode timeline period totals: expected object or empty array")
-			}
-		} else {
-			var totals DealsTimelineTotals
-			if err := json.Unmarshal(trimmedTotals, &totals); err != nil {
-				return fmt.Errorf("decode timeline period totals: %w", err)
-			}
-			wire.periodAlias.Totals = &totals
-		}
-	}
-	wire.periodAlias.TotalsConverted = map[string]json.RawMessage(wire.TotalsConverted)
+	wire.periodAlias.Totals = stripPHPEmptyArrays(wire.Totals)
+	wire.periodAlias.TotalsConverted = stripPHPEmptyArrays(wire.TotalsConverted)
 	*p = DealsTimelinePeriod(wire.periodAlias)
 	return nil
 }
