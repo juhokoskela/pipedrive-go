@@ -7,6 +7,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Update the preferred Go toolchain, CI, and OpenAPI drift checks to Go 1.27.5.
+  The minimum supported Go version remains 1.26.
+
 ## [2.1.0] - 2026-12-01
 
 ### Added
